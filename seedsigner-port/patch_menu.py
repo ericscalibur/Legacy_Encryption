@@ -37,7 +37,7 @@ def main():
     m = verify_const_pattern.search(content)
     if m:
         # 1. Add LEGACY constant after VERIFY_ADDRESS constant
-        legacy_const = '\n    LEGACY = ButtonOption("Legacy Encryption", FontAwesomeIconConstants.LOCK)'
+        legacy_const = '\n    LEGACY = ButtonOption("Legacy Encryption", ICON_LOCK)'
         content = content[:m.end()] + legacy_const + content[m.end():]
 
         # 2. Add self.LEGACY to button_data list
@@ -71,7 +71,7 @@ def main():
         sys.exit(1)
 
     # Add LegacyMainMenuView import
-    import_line = "from seedsigner.views.legacy_views import LegacyMainMenuView"
+    import_line = "from seedsigner.views.legacy_views import ICON_LOCK, LegacyMainMenuView"
     last_import = 0
     for mo in re.finditer(r"^(from seedsigner|import seedsigner).*$", content, re.MULTILINE):
         last_import = mo.end()

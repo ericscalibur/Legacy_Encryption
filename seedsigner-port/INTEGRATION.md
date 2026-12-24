@@ -61,9 +61,9 @@ menu, not the main menu. See the warning below for why.
 Add the button option to `ToolsMenuView`:
 
 ```python
-from seedsigner.views.legacy_views import LegacyMainMenuView
+from seedsigner.views.legacy_views import ICON_LOCK, LegacyMainMenuView
 
-    LEGACY = ButtonOption("Legacy Encryption", FontAwesomeIconConstants.LOCK)
+    LEGACY = ButtonOption("Legacy Encryption", ICON_LOCK)
 ```
 
 Add it to the button list:

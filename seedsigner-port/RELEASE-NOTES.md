@@ -1,8 +1,23 @@
 SeedSigner firmware with **Legacy Encryption** — dual-key seed phrase
 encryption and decryption on a fully air-gapped device.
 
-Based on upstream SeedSigner **0.8.6**, plus Legacy Encryption
-(fork commit `e6dacd7`).
+Based on upstream SeedSigner **0.8.8**, plus Legacy Encryption
+(fork commit `f2e1a18`).
+
+## Security update: please re-flash
+
+This release moves the firmware from SeedSigner 0.8.6 to 0.8.8, upstream's
+December 2026 security release. It fixes one high and five medium flaws in how
+transactions are checked before signing: a malicious wallet app could show
+misleading change, fees or burned amounts. If you sign transactions with an
+earlier Legacy build, update first. Details:
+https://github.com/SeedSigner/seedsigner/releases/tag/0.8.8
+
+Legacy Encryption itself was not affected. The payload format is unchanged:
+anything encrypted with an earlier final-format build still decrypts.
+
+Also new: creating a seed from a photo now needs 50 different camera frames
+first, which takes about 20 seconds on this firmware.
 
 **New to this? Follow the step-by-step setup guide:
 https://ericscalibur.github.io/Legacy_Encryption/how-it-works.html#seedsigner** — it covers

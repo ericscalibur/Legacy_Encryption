@@ -51,7 +51,6 @@ from seedsigner.gui.screens.screen import (
 from seedsigner.gui.screens.scan_screens import ScanScreen
 from seedsigner.models.decode_qr import DecodeQR, DecodeQRStatus
 from seedsigner.models.settings import SettingsConstants
-from seedsigner.gui.components import FontAwesomeIconConstants
 from seedsigner.helpers.legacy_encryption import (
     LegacyError,
     canonicalize_key,
@@ -65,6 +64,11 @@ from seedsigner.helpers.legacy_encryption import (
     qr_data_to_encrypted,
 )
 from seedsigner.models.encode_qr import GenericStaticQrEncoder
+
+# Font Awesome glyphs. Defined here because upstream 0.8.8 dropped every icon
+# constant it doesn't use itself; the glyphs are still in the bundled font.
+ICON_LOCK = "\uf023"
+ICON_UNLOCK = "\uf09c"
 
 
 class _LegacySession:
@@ -326,8 +330,8 @@ def _make_key_entry_screen(label: str):
 # ===================================================================
 
 class LegacyMainMenuView(View):
-    ENCRYPT = ButtonOption("Encrypt Seed Phrase", FontAwesomeIconConstants.LOCK)
-    DECRYPT = ButtonOption("Decrypt Seed Phrase", FontAwesomeIconConstants.UNLOCK)
+    ENCRYPT = ButtonOption("Encrypt Seed Phrase", ICON_LOCK)
+    DECRYPT = ButtonOption("Decrypt Seed Phrase", ICON_UNLOCK)
 
     def run(self) -> Destination:
         # Entering the menu is a flow boundary: wipe any secrets left over from
@@ -765,7 +769,7 @@ class LegacyDecryptScanQRView(View):
                 decoder=decoder,
             )
         except Exception:
-            # start_video_stream_mode() raises RuntimeError if the camera
+            # start_video_stream_mode() raises CameraConnectionError if the camera
             # produces no frames within 5 s (MMAL stuck on second open).
             self.run_screen(
                 WarningScreen,

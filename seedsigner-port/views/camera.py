@@ -3,13 +3,19 @@ import logging
 import time
 
 from PIL import Image
-from seedsigner.hardware.pivideostream import PiVideoStream
+
 from seedsigner.models.settings import Settings, SettingsConstants
 from seedsigner.models.singleton import Singleton
 
 # Stdlib logger only — same idiom as the rest of SeedSigner. Nothing is ever
 # written to the SD card; on the device this goes to the console (i.e. nowhere).
 _log = logging.getLogger(__name__)
+
+
+
+class CameraConnectionError(Exception):
+    """ Raised when the camera can't be opened or delivers no frames (upstream 0.8.8). """
+
 
 
 class Camera(Singleton):
@@ -29,6 +35,7 @@ class Camera(Singleton):
 
 
     def start_video_stream_mode(self, resolution=(320, 240), framerate=12, format="bgr"):
+        from picamera import PiCameraError
         from seedsigner.hardware.pivideostream import PiVideoStream
         # Cap at 3fps. ScanScreen requests 6fps, but on Pi Zero the combination of
         # sustained MMAL DMA (camera) + SPI DMA (display) causes a kernel deadlock
@@ -93,8 +100,13 @@ class Camera(Singleton):
             self._force_close_stream(self._parked_stream)
             self._parked_stream = None
 
-        self._video_stream = PiVideoStream(resolution=resolution, framerate=framerate, format=format)
-        self._video_stream.start()
+        try:
+            self._video_stream = PiVideoStream(resolution=resolution, framerate=framerate, format=format)
+            self._video_stream.start()
+        except PiCameraError as e:
+            # This error most often occurs because the camera connection is loose
+            self._video_stream = None
+            raise CameraConnectionError() from e
 
         # Wait up to 5 s for the first frame. This guards against Mode 2: the rare
         # case where PiCamera() opens but capture_continuous silently stalls, keeping
@@ -107,7 +119,7 @@ class Camera(Singleton):
             _log.error("start_video_stream_mode: no frames in 5s, camera failed")
             self._force_close_stream(self._video_stream)
             self._video_stream = None
-            raise RuntimeError(
+            raise CameraConnectionError(
                 "Camera failed to start. Power the device off and back on to reset it."
             )
 
@@ -200,7 +212,7 @@ class Camera(Singleton):
 
 
     def start_single_frame_mode(self, resolution=(720, 480)):
-        from picamera import PiCamera
+        from picamera import PiCamera, PiCameraError
         if self._video_stream is not None:
             self.stop_video_stream_mode()
         # Single-frame mode opens its own PiCamera instance. A parked video stream
@@ -212,8 +224,12 @@ class Camera(Singleton):
         if self._picamera is not None:
             self._picamera.close()
 
-        self._picamera = PiCamera(resolution=resolution, framerate=24)
-        self._picamera.start_preview()
+        try:
+            self._picamera = PiCamera(resolution=resolution, framerate=24)
+            self._picamera.start_preview()
+        except PiCameraError as e:
+            # This error most often occurs because the camera connection is loose
+            raise CameraConnectionError() from e
 
 
     def capture_frame(self):

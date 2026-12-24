@@ -14,11 +14,11 @@
 # Usage:
 #   ./build.sh                      # Full build (clone, patch, build image)
 #   ./build.sh --patch-only         # Just clone + patch seedsigner (no image build)
-#   ./build.sh --build-only         # Just build image (assumes already patched)
+#   ./build.sh --build-only         # Just build the image, from the branch already on your fork
 #   ./build.sh --board pi02w        # Build for Pi Zero 2 W instead of Pi Zero 1.3
 #
 # Output:
-#   ./build/images/seedsigner_os.legacy-encryption.pi0.img
+#   ./build/seedsigner-os-<version>/images/seedsigner_os.<branch>.pi0.img
 #
 # This script does NOT modify any files in the Legacy_Encryption repo.
 # Everything happens inside ./build/ (created by this script).
@@ -27,11 +27,18 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD_DIR="${SCRIPT_DIR}/build"
+BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build}"
+
+# Upstream versions this build is based on. Pinned, so a rebuild gives the same
+# firmware. To move to a newer SeedSigner: change these, then rerun the fork's
+# tests (python -m pytest) before building an image.
+SEEDSIGNER_TAG="0.8.8"
+SEEDSIGNER_OS_TAG="0.8.8"
+
 SEEDSIGNER_DIR="${BUILD_DIR}/seedsigner"
-SEEDSIGNER_OS_DIR="${BUILD_DIR}/seedsigner-os"
+SEEDSIGNER_OS_DIR="${BUILD_DIR}/seedsigner-os-${SEEDSIGNER_OS_TAG}"
 BOARD="${BOARD:-pi0}"
-BRANCH_NAME="legacy-encryption"
+BRANCH_NAME="legacy-encryption-${SEEDSIGNER_TAG}"
 
 # Colors for output
 RED='\033[0;31m'
@@ -84,12 +91,8 @@ clone_seedsigner() {
 
     if [ -d "$SEEDSIGNER_DIR" ]; then
         warn "SeedSigner directory already exists at $SEEDSIGNER_DIR"
-        warn "Pulling latest and resetting branch..."
         cd "$SEEDSIGNER_DIR"
-        git checkout -f dev 2>/dev/null || git checkout -f main
-        git reset --hard HEAD
-        git pull --ff-only
-        git branch -D "$BRANCH_NAME" 2>/dev/null || true
+        git fetch --tags origin
     else
         git clone --recurse-submodules https://github.com/SeedSigner/seedsigner.git "$SEEDSIGNER_DIR"
         cd "$SEEDSIGNER_DIR"
@@ -99,10 +102,9 @@ clone_seedsigner() {
     info "Initializing git submodules..."
     git submodule update --init --recursive
 
-    # Create the legacy-encryption branch from the latest release tag
-    LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "dev")
-    info "Branching from: $LATEST_TAG"
-    git checkout -b "$BRANCH_NAME" "$LATEST_TAG" 2>/dev/null || git checkout -b "$BRANCH_NAME"
+    # Create the branch from the pinned upstream release tag
+    info "Branching from: $SEEDSIGNER_TAG"
+    git checkout -f -B "$BRANCH_NAME" "refs/tags/${SEEDSIGNER_TAG}"
 
     # Re-init submodules on the new branch (tag may have different submodule refs)
     git submodule update --init --recursive
@@ -223,40 +225,19 @@ patch_main_menu() {
 clone_and_build_os() {
     info "Cloning seedsigner-os (Buildroot image builder)..."
 
-    if [ -d "$SEEDSIGNER_OS_DIR" ]; then
-        warn "seedsigner-os directory already exists, pulling latest..."
-        cd "$SEEDSIGNER_OS_DIR"
-        git pull --ff-only
-    else
-        git clone https://github.com/SeedSigner/seedsigner-os.git "$SEEDSIGNER_OS_DIR"
-        cd "$SEEDSIGNER_OS_DIR"
+    if [ ! -d "$SEEDSIGNER_OS_DIR" ]; then
+        git clone --branch "$SEEDSIGNER_OS_TAG" https://github.com/SeedSigner/seedsigner-os.git "$SEEDSIGNER_OS_DIR"
     fi
+    cd "$SEEDSIGNER_OS_DIR"
+    git submodule update --init
 
-    # Patch opt/build.sh to guard the font-subsetting block so builds succeed
-    # when the seedsigner-translations submodule doesn't include a fonts/ dir
-    # (this is the case for seedsigner 0.8.6 and later).
-    info "Patching seedsigner-os font guard..."
-    python3 - <<'PYEOF'
-import re, sys
-path = "opt/build.sh"
-try:
-    with open(path) as f:
-        text = f.read()
-    if 'if [ -d "${ss_translations_repo}/fonts"' in text:
-        print("  Font guard already present — skipping")
-        sys.exit(0)
-    old_marker = '  # rename source NotoSans*ttf files to include "Original" in the name'
-    new_marker = '  # rename source NotoSans*ttf files (skip if fonts/ dir absent)\n  if [ -d "${ss_translations_repo}/fonts" ]; then'
-    text = text.replace(old_marker, new_marker, 1)
-    old_cleanup = '  rm -f ${ss_translations_repo}/fonts/NotoSans*Regular-Original*ttf'
-    new_cleanup = '  rm -f ${ss_translations_repo}/fonts/NotoSans*Regular-Original*ttf\n  fi'
-    text = text.replace(old_cleanup, new_cleanup, 1)
-    with open(path, "w") as f:
-        f.write(text)
-    print("  Font guard patched into opt/build.sh")
-except Exception as e:
-    print(f"  Warning: could not patch font guard: {e}", file=sys.stderr)
-PYEOF
+    # Legacy Encryption needs the Python "cryptography" package, which stock
+    # SeedSigner OS does not include. Without it the app cannot start.
+    DEFCONFIG="opt/${BOARD}/configs/${BOARD}_defconfig"
+    if ! grep -q '^BR2_PACKAGE_PYTHON_CRYPTOGRAPHY=y' "$DEFCONFIG"; then
+        printf '\nBR2_PACKAGE_PYTHON_CRYPTOGRAPHY=y\n' >> "$DEFCONFIG"
+        ok "Added python-cryptography to $DEFCONFIG"
+    fi
 
     ok "seedsigner-os ready"
 }
@@ -336,14 +317,17 @@ push_and_build() {
 
     ok "Fork found at ${FORK_URL}"
 
-    # Add the fork as a remote and push the patched branch
-    cd "$SEEDSIGNER_DIR"
-    git remote remove myfork 2>/dev/null || true
-    git remote add myfork "$FORK_URL"
+    if [ "$BUILD_ONLY" = false ]; then
+        # Add the fork as a remote and push the patched branch. Never forced: if
+        # the fork's branch has other commits, this stops instead of erasing them.
+        cd "$SEEDSIGNER_DIR"
+        git remote remove myfork 2>/dev/null || true
+        git remote add myfork "$FORK_URL"
 
-    info "Pushing branch '${BRANCH_NAME}' to your fork..."
-    git push -f myfork "$BRANCH_NAME"
-    ok "Pushed to ${FORK_URL} branch '${BRANCH_NAME}'"
+        info "Pushing branch '${BRANCH_NAME}' to your fork..."
+        git push myfork "$BRANCH_NAME"
+        ok "Pushed to ${FORK_URL} branch '${BRANCH_NAME}'"
+    fi
 
     # Now build the OS image
     echo ""
